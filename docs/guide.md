@@ -23,7 +23,8 @@ the web or run another plugin's code once the note is shown — an image from th
 code and not run; Obsidian's own (Bases, Mermaid, math, search queries) are drawn. `move_note` and `delete_note` also move and delete attachments
 (images, PDFs, …), their embeds following a move; undo does not cover those, so move one back to undo a move, and
 restore a deleted one from the trash. What the agent deletes goes where Obsidian is set to put deleted files
-(Settings → Files and links → Deleted files): the system trash, the vault's `.trash` folder, or gone for good. Text in the chat can be selected and copied with Ctrl+C, or with **Copy** in
+(Settings → Files and links → Deleted files): the system trash, the vault's `.trash` folder, or gone for good. If the
+system trash refuses a note, the note stays where it is and the agent says so. Text in the chat can be selected and copied with Ctrl+C, or with **Copy** in
 the right-click menu; the copy button under an answer copies all of it.
 
 The header holds the conversation: its picker, *Keep* and the **⋯** menu. Everything about the next message is
@@ -167,6 +168,11 @@ Every command starts with **Hiro Agent:** in the command palette.
 | **Hiro Agent: Ask an agent…** | The same, choosing the agent from a list |
 | **Hiro Agent: Ask about the selection** | Asks the default agent about the selected text; also *Ask the agent about this* in the editor's right-click menu |
 | **Hiro Agent: Open the chat** · **New chat window** · **Show the agent's log** | |
+
+The right-click menu of a note or file has *Ask the agent about this note* (or *this file*): in Files, and on
+Obsidian 1.16.1 and later also on Bases cards, in search results, the quick switcher and on links. The request is
+about that note, whichever note is open. On Obsidian 1.16 a property's menu, in a note's properties or a Bases
+column, has *Ask the agent about this property*, for example to fill it in across notes.
 
 Each "Ask" command opens a box first: say what the agent should do, and untick *Include* to leave the note out.
 With text selected, the agent gets the selection and the note's name; otherwise just the note's name, which it

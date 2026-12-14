@@ -252,7 +252,7 @@
   },
   {
     "name": "search_vault",
-    "description": "Search the text of notes, case-insensitively. A note matches when it holds every word of *query*, in any order; put words in \"quotes\" to find them as one phrase. Each result is a note with its matching lines and their numbers, the best matches first, or the newest with sort=modified. Optionally restrict to notes carrying *tag*\n(frontmatter or inline #tag) or living under *folder*; with only a tag or folder, every match is listed.",
+    "description": "Search the text of notes for the words of *query*, case-insensitively, in any order. Notes holding more of the words come first, each saying how many it holds, then the most recently changed; words of one or two letters, and words found in most notes, are not counted. Put words in \"quotes\" to find them as one phrase. Each result is a note with its matching lines and their numbers, or the newest notes first with sort=modified. Optionally restrict to notes carrying *tag*\n(frontmatter or inline #tag) or living under *folder*; with only a tag or folder, every match is listed.",
     "parameters": {
       "type": "object",
       "properties": {

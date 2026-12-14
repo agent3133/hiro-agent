@@ -122,3 +122,63 @@ describe("update_metadata with null value (#161)", () => {
     expect(await vault.read("meta.md")).toBe("---\ntitle: Test\n---\nBody");
   });
 });
+
+describe("edit_note and update_metadata (#430, #428)", () => {
+  const SAME = "Error: new_text is the same as old_text, so nothing would change. Put the changed text in new_text.";
+
+  it("refuses an edit whose new_text equals old_text, and leaves the note unchanged", async () => {
+    const text = "a\nb";
+    const vault = await makeVault({ "same.md": text });
+    const result = await vault.tool("edit_note").run({ path: "same.md", old_text: "a", new_text: "a" });
+    expect(result).toBe(SAME);
+    expect(await vault.read("same.md")).toBe(text);
+  });
+
+  it("refuses an edit that differs only by line endings, and leaves the CRLF note byte for byte unchanged", async () => {
+    const text = "x\r\na\r\nb\r\ny";
+    const vault = await makeVault({ "crlf-same.md": text });
+    const result = await vault.tool("edit_note").run({
+      path: "crlf-same.md",
+      old_text: "a\r\nb",
+      new_text: "a\nb",
+    });
+    expect(result).toBe(SAME);
+    expect(await vault.read("crlf-same.md")).toBe(text);
+  });
+
+  it("still edits when new_text differs from old_text only by a trailing space", async () => {
+    const vault = await makeVault({ "space.md": "- task\n- other" });
+    const result = await vault.tool("edit_note").run({
+      path: "space.md",
+      old_text: "- task",
+      new_text: "- task ",
+    });
+    expect(result).toBe("Edited 'space.md' (1 replacement)");
+    expect(await vault.read("space.md")).toBe("- task \n- other");
+  });
+
+  it("removes the key when value is JSON null, answers so, and keeps the other keys", async () => {
+    const vault = await makeVault({
+      "json-null.md": "---\ntitle: Test\nstatus: active\npriority: 2\n---\nBody",
+    });
+    const result = await vault.tool("update_metadata").run({
+      path: "json-null.md",
+      key: "status",
+      value: null,
+    });
+    expect(result).toBe("Removed status from 'json-null.md'");
+    const fm = readFrontmatter(await vault.read("json-null.md"));
+    expect(fm.data).not.toHaveProperty("status");
+    expect(fm.data.title).toBe("Test");
+    expect(fm.data.priority).toBe(2);
+  });
+
+  it("refuses a JSON null key with a missing required argument, and writes nothing", async () => {
+    const text = "---\ntitle: Test\n---\nBody";
+    const vault = await makeVault({ "null-key.md": text });
+    const attempt = async (): Promise<string> =>
+      vault.tool("update_metadata").run({ path: "null-key.md", key: null, value: "x" });
+    await expect(attempt()).rejects.toThrow("missing required argument 'key'");
+    expect(await vault.read("null-key.md")).toBe(text);
+  });
+});

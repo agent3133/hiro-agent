@@ -401,6 +401,15 @@ export class Vault {
     return file instanceof TFile ? file : null;
   }
 
+  getFolderByPath(path: string): TFolder | null {
+    const folder = this.getAbstractFileByPath(path);
+    return folder instanceof TFolder ? folder : null;
+  }
+
+  getRoot(): TFolder {
+    return new TFolder(this, "/");
+  }
+
   async read(file: TFile): Promise<string> {
     return this.adapter.read(file.path);
   }
@@ -449,15 +458,43 @@ export class Vault {
 export class FileManager {
   constructor(private readonly vault: Vault) {}
 
+  /**
+   * What `trashFile` resolves to: `true` as Obsidian 1.15.1 and later, `undefined` as the versions before it, `false`
+   * as 1.15.1 when the system trash refused the file (#434) — and then the file stays where it is.
+   */
+  trashResult: boolean | undefined = true;
+
   /** As the vault's `trashOption` says: "none" deletes, "local" (and here, "system") moves to `.trash`. */
-  async trashFile(file: TAbstractFile): Promise<void> {
+  async trashFile(file: TAbstractFile): Promise<boolean | undefined> {
+    if (this.trashResult === false) return false;
     if (this.vault.getConfig("trashOption") === "none") await rm(this.vault.adapter.full(file.path), { recursive: true });
     else await this.vault.adapter.trashLocal(file.path);
+    return this.trashResult;
   }
 
-  /** Where a new note goes: here always the vault's root, as Obsidian's default "Vault folder" setting says. */
+  /** Where a new note goes: the vault's root, as Obsidian's default "Vault folder" setting says, or what
+   *  allowNewNotes set. */
   getNewFileParent(_sourcePath: string): TFolder {
-    return new TFolder(this.vault, "/");
+    return new TFolder(this.vault, this.newNoteFolder || "/");
+  }
+
+  private newNoteFolder = "";
+
+  /** Obsidian 1.16's `createNewNote` (#435): absent until a test calls allowNewNotes, as on 1.13 to 1.15. */
+  createNewNote?: (options?: { parent?: TFolder; name?: string; sourcePath?: string }) => Promise<TFile>;
+
+  /** Make this FileManager one of Obsidian 1.16: new notes go to *folder* ("" the root) and start as *template*.
+   *  Each call to createNewNote is kept in `newNoteCalls`. */
+  newNoteCalls: { parent?: string; name?: string }[] = [];
+  allowNewNotes(folder: string, template: string): void {
+    this.newNoteFolder = folder;
+    this.createNewNote = async (options = {}) => {
+      this.newNoteCalls.push({ parent: options.parent?.path, name: options.name });
+      const parent = options.parent && !options.parent.isRoot() ? options.parent.path : this.newNoteFolder;
+      const path = `${parent ? `${parent}/` : ""}${options.name ?? "Untitled"}.md`;
+      await this.vault.adapter.write(path, template);
+      return new TFile(this.vault, path);
+    };
   }
 
   /** A move; links to it are not rewritten here (the Obsidian smoke suite tests that). */
@@ -474,7 +511,16 @@ export class App {
   vault: Vault;
   fileManager: FileManager;
   metadataCache: MetadataCache;
-  workspace = { getActiveFile: (): null => null, getActiveViewOfType: (): null => null, on: (): void => undefined,
+  /** What workspace.on was given, by event name; a test fires one with `workspace.trigger(name, ...args)`. */
+  readonly workspaceHandlers = new Map<string, ((...args: unknown[]) => unknown)[]>();
+  workspace = { getActiveFile: (): null => null, getActiveViewOfType: (): null => null,
+                on: (name: string, callback: (...args: unknown[]) => unknown): { name: string } => {
+                  this.workspaceHandlers.set(name, [...(this.workspaceHandlers.get(name) ?? []), callback]);
+                  return { name };
+                },
+                trigger: (name: string, ...args: unknown[]): void => {
+                  for (const callback of this.workspaceHandlers.get(name) ?? []) callback(...args);
+                },
                 offref: (): void => undefined, getLeavesOfType: (): unknown[] => [], onLayoutReady: (cb: () => void) => cb() };
   private readonly storage = new Map<string, unknown>();
   /** Obsidian's keychain (Settings → Keychain): a test puts entries in `secrets`. */
@@ -1167,11 +1213,34 @@ export class BasesView extends Component {
 }
 
 export class QueryController {}
+/** The Obsidian version requireApiVersion answers for; a test sets it with setApiVersion (#435). */
+let apiVersion = "1.15.1";
+
+export function setApiVersion(version: string): void {
+  apiVersion = version;
+}
+
+/** Whether the running Obsidian is *version* or later, as Obsidian's own requireApiVersion. */
+export function requireApiVersion(version: string): boolean {
+  const parts = (v: string): number[] => v.split(".").map(Number);
+  const [have, want] = [parts(apiVersion), parts(version)];
+  for (let i = 0; i < Math.max(have.length, want.length); i++) {
+    if ((have[i] ?? 0) !== (want[i] ?? 0)) return (have[i] ?? 0) > (want[i] ?? 0);
+  }
+  return true;
+}
+
 export class Menu {
+  /** The items added, with their title and the click handler, for a test to find and click (#435). */
+  items: { title: string; icon: string; click: () => unknown }[] = [];
   addItem(cb: (item: unknown) => unknown): this {
-    const item = { setTitle: () => item, setIcon: () => item, onClick: () => item, setSection: () => item,
-                   setChecked: () => item, setDisabled: () => item };
+    const entry = { title: "", icon: "", click: (): unknown => undefined };
+    const item = { setTitle: (title: string) => { entry.title = title; return item; },
+                   setIcon: (icon: string) => { entry.icon = icon; return item; },
+                   onClick: (click: () => unknown) => { entry.click = click; return item; },
+                   setSection: () => item, setChecked: () => item, setDisabled: () => item };
     cb(item);
+    this.items.push(entry);
     return this;
   }
   addSeparator(): this {

@@ -31,6 +31,19 @@ describe("the tool specs (#165)", () => {
   });
 });
 
+describe("tasks and projects in toolConventions (#263)", () => {
+  const TASK_RULE = "A task belongs to a project through its projects property ([[Project]] links); assigning or moving "
+    + "it to a project changes that property, not its folder.";
+
+  it("says a task belongs to a project through its projects property, for an agent with the TaskNotes tools", () => {
+    expect(toolConventions(["read_note", "list_tasknotes"])).toContain(TASK_RULE);
+  });
+
+  it("leaves the projects rule out for an agent without a TaskNotes tool", () => {
+    expect(toolConventions(["read_note", "move_note"])).not.toContain("projects property");
+  });
+});
+
 describe("properties in toolConventions (#246)", () => {
   it("sends property changes to update_metadata when the agent can also edit text", () => {
     const text = toolConventions(["read_note", "edit_note", "update_metadata"]);

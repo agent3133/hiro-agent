@@ -225,7 +225,8 @@ export function makeAttachmentTools(app: App, scope: string[] | null, audio: Aud
         }
         // Too little text to be the content: a scan, or pages that are mostly pictures — show them
       }
-      const parts: ContentPart[] = [{ type: "text", text: `PDF '${shown}' — ${which}:` }];
+      const parts: ContentPart[] = [{ type: "text", text: `PDF '${shown}' — ${which}, as page images `
+        + "(if you cannot see images, call read_attachment again with as_text true for the text layer):" }];
       for (const number of chosen) {
         const page = await document.getPage(number);
         const viewport = page.getViewport({ scale: RENDER_DPI / 72 });

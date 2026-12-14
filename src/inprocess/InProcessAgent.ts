@@ -152,6 +152,9 @@ export function withContext(message: string, context: Record<string, unknown> = 
   let text = message;
   if (typeof context.active_note === "string" && context.active_note) text += `\n\n[Active note: ${context.active_note}]`;
   if (typeof context.selection === "string" && context.selection) text += `\n\n[Selected text]\n${context.selection}`;
+  // From a property's menu (#435): which properties the request is about
+  const properties = Array.isArray(context.properties) ? context.properties.filter((p) => typeof p === "string" && p) : [];
+  if (properties.length) text += `\n\n[Properties: ${properties.join(", ")}]`;
   return text;
 }
 

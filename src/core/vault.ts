@@ -46,6 +46,17 @@ export interface VaultPort {
    * port's writes go to (#206); absent when they go to none.
    */
   record?(change: Change): void;
+  /**
+   * A note given only a name, made as Obsidian makes one the user creates (#435): in the folder Settings → Files
+   * and links → Default location for new notes names, and an empty one from the user's template for new notes.
+   * Only where Obsidian has `FileManager.createNewNote` (1.16); elsewhere such a note goes to the vault's root.
+   */
+  newNote?: {
+    /** The default folder for new notes; "" for the vault's root. */
+    folder(): string;
+    /** Create the empty note *path* (in an existing or new folder) with the template, recorded for undo; its path. */
+    create(path: string): Promise<string>;
+  };
 }
 
 /**

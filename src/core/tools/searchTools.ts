@@ -61,14 +61,28 @@ export function queryTerms(query: string): string[] {
   const terms: string[] = [];
   // In the order typed: a "quoted phrase" or a word; a stray quote is dropped
   for (const match of query.matchAll(/"([^"]+)"|(\S+)/g)) {
-    const term = (match[1] ?? match[2]).replace(/"/g, "").trim().toLowerCase();
+    let term = (match[1] ?? match[2]).replace(/"/g, "").trim().toLowerCase();
+    // A word of a question keeps none of the sentence's punctuation around it: "atlas?" is "atlas" (#317)
+    if (match[2] !== undefined) term = term.replace(/^[([]+|[?!.,;:)\]]+$/g, "");
     if (term) terms.push(term);
   }
   return [...new Set(terms)];
 }
 
+/**
+ * The terms a note is matched on (#317): the query's terms without words of one or two letters ("of", "a"), which
+ * would match nearly every note, unless the query has no longer one. A quoted phrase always counts.
+ */
+export function matchTerms(query: string): string[] {
+  const terms = queryTerms(query);
+  const counted = terms.filter((term) => term.includes(" ") || term.length > 2);
+  return counted.length ? counted : terms;
+}
+
 /** How many matching lines a note's result shows. */
 const HITS_PER_NOTE = 3;
+/** Notes a search must cover before a word found in most of them stops counting (#317). */
+const COMMON_FROM = 20;
 /** Characters around a term in a hit. */
 const AROUND = 60;
 
@@ -76,21 +90,30 @@ const AROUND = 60;
  * A note's matching lines (#416): each line holding a term, with its number and the text around the first term in
  * it, up to *most*. Small models picked the first hit they saw; several, with their lines, show which part of the
  * note matters, and where to read.
+ *
+ * With *rarest* (#317), the lines holding that term come first, and their text is taken around it: the rarest word
+ * of a query is the one that tells the notes apart ("budget" in "Project Atlas budget").
  */
-export function hitLines(content: string, terms: string[], most = HITS_PER_NOTE): { line: number; text: string }[] {
-  const hits: { line: number; text: string }[] = [];
+export function hitLines(content: string, terms: string[], most = HITS_PER_NOTE,
+                         rarest?: string): { line: number; text: string }[] {
+  const hits: { line: number; text: string; first: boolean }[] = [];
   const lines = content.split(/\r?\n/);
-  for (let index = 0; index < lines.length && hits.length < most; index++) {
+  for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
     const lower = line.toLowerCase();
-    const at = terms.map((term) => lower.indexOf(term)).filter((i) => i >= 0).sort((a, b) => a - b)[0];
+    const rare = rarest ? lower.indexOf(rarest) : -1;
+    const at = rare >= 0 ? rare
+      : terms.map((term) => lower.indexOf(term)).filter((i) => i >= 0).sort((a, b) => a - b)[0];
     if (at === undefined) continue;
     const start = Math.max(0, at - AROUND);
     const end = Math.min(line.length, at + AROUND * 2);
-    hits.push({ line: index + 1,
+    hits.push({ line: index + 1, first: rare >= 0,
                 text: `${start > 0 ? "…" : ""}${line.slice(start, end).trim()}${end < line.length ? "…" : ""}` });
+    if (!rarest && hits.length >= most) break;
   }
-  return hits;
+  // The rarest word's lines first, each group in the note's order
+  const chosen = [...hits.filter((hit) => hit.first), ...hits.filter((hit) => !hit.first)].slice(0, most);
+  return chosen.map(({ line, text }) => ({ line, text }));
 }
 
 /**
@@ -111,7 +134,7 @@ export function makeSearchTools(vault: VaultPort, scope: string[] | null = null)
   const searchVault = defineTool("search_vault", async (args) => {
     const query = args.str("query");
     const limit = args.int("limit");
-    const terms = queryTerms(query);
+    const terms = matchTerms(query);
     const byModified = args.str("sort").toLowerCase() === "modified";
     const wantedTag = args.str("tag").trim().replace(/^#+/, "").toLowerCase();
     const wantedFolder = args.str("folder").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
@@ -122,7 +145,8 @@ export function makeSearchTools(vault: VaultPort, scope: string[] | null = null)
     const roots = limits.restricted ? limits.roots() : [""];
     const files = await vault.files();
     // Every match is found before the order is decided: the best ones first, or the newest (#416)
-    const found: { path: string; line: string; score: number; order: number }[] = [];
+    let found: { path: string; content: string; matched: string[]; score: number; order: number }[] = [];
+    let searched = 0;
     for (const root of roots) {
       if (root && !(await vault.isFolder(root))) continue;
       const below = files.filter((file) => file.endsWith(".md") && (!root || file.startsWith(`${root}/`)))
@@ -140,26 +164,53 @@ export function makeSearchTools(vault: VaultPort, scope: string[] | null = null)
           continue;
         }
         if (wantedTag && !noteTags(content).has(wantedTag)) continue;
+        searched++;
         const lower = content.toLowerCase();
-        // Every word, in any order (#416)
-        if (!terms.every((term) => lower.includes(term))) continue;
+        // Any of the words, in any order (#317; #416 wanted every word, and a query written as keywords found
+        // nothing when one of them was worded otherwise in the note)
+        const matched = terms.filter((term) => lower.includes(term));
+        if (terms.length && !matched.length) continue;
         if (found.some((item) => item.path === rel)) continue;
-        // Its matching lines with their numbers; with only a tag or folder, its first line
-        const hits = terms.length ? hitLines(content, terms) : [];
-        const shown = hits.length ? hits.map((hit) => `line ${hit.line}: ${hit.text}`).join(" | ")
-          : content.slice(0, 80).replace(/\n/g, " ").trim();
-        found.push({ path: rel, line: `${rel}: ${shown}`, score: relevance(rel, content, query, terms),
-                     order: found.length });
+        found.push({ path: rel, content, matched, score: 0, order: found.length });
       }
     }
-    if (byModified && vault.modified) {
-      const times = new Map(await Promise.all(found.map(async (item) =>
-        [item.path, await vault.modified!(item.path).catch(() => 0)] as const)));
-      found.sort((a, b) => (times.get(b.path) ?? 0) - (times.get(a.path) ?? 0) || a.order - b.order);
-    } else if (terms.length) {
-      found.sort((a, b) => b.score - a.score || a.order - b.order);
+    // A word in most of the notes searched ("the", "what", "der") tells them apart no better than "of" does: it is
+    // not counted either, unless every word is that common. Only over enough notes to tell (#317)
+    const notesWith = (term: string): number => found.filter((item) => item.matched.includes(term)).length;
+    const rare = searched >= COMMON_FROM
+      ? terms.filter((term) => term.includes(" ") || notesWith(term) <= searched / 2) : terms;
+    const counted = rare.length ? rare : terms;
+    if (counted.length < terms.length) {
+      found = found.filter((item) => item.matched.some((term) => counted.includes(term)));
+      for (const item of found) item.matched = item.matched.filter((term) => counted.includes(term));
     }
-    const results = found.slice(0, limit).map((item) => item.line);
+    for (const item of found) item.score = relevance(item.path, item.content, query, item.matched);
+    // The newest first on request, and among notes that match equally well (#317: the newer note is the one that
+    // counts, #266/#308)
+    const times = vault.modified && (byModified || terms.length)
+      ? new Map(await Promise.all(found.map(async (item) =>
+        [item.path, await vault.modified!(item.path).catch(() => 0)] as const)))
+      : new Map<string, number>();
+    const newer = (a: { path: string }, b: { path: string }): number =>
+      (times.get(b.path) ?? 0) - (times.get(a.path) ?? 0);
+    if (byModified) {
+      found.sort((a, b) => newer(a, b) || a.order - b.order);
+    } else if (terms.length) {
+      // More of the words first; then the whole phrase and the name (relevance), then the newer note
+      const rank = (score: number): number => Math.floor(score / 100);
+      found.sort((a, b) => b.matched.length - a.matched.length || rank(b.score) - rank(a.score) || newer(a, b)
+        || b.score - a.score || a.order - b.order);
+    }
+    // How many notes hold each word: the rarest one a note holds is where its lines are taken from
+    const frequency = new Map(counted.map((term) => [term, notesWith(term)]));
+    const results = found.slice(0, limit).map((item) => {
+      if (!terms.length) return `${item.path}: ${item.content.slice(0, 80).replace(/\n/g, " ").trim()}`;
+      const rarest = [...item.matched].sort((a, b) => frequency.get(a)! - frequency.get(b)!)[0];
+      const hits = hitLines(item.content, item.matched, HITS_PER_NOTE, item.matched.length > 1 ? rarest : undefined);
+      const shown = hits.map((hit) => `line ${hit.line}: ${hit.text}`).join(" | ");
+      const share = counted.length > 1 ? ` (${item.matched.length} of ${counted.length} words)` : "";
+      return `${item.path}${share}: ${shown}`;
+    });
     if (found.length > limit) {
       results.push(`[${found.length - limit} more notes match: add a word, a tag or a folder to narrow it]`);
     }

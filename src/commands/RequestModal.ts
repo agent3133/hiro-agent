@@ -17,7 +17,7 @@ export interface Request {
 
 export class RequestModal extends Modal {
   constructor(app: App,
-              private readonly about: { agent: string; noteName: string; hasSelection: boolean },
+              private readonly about: { agent: string; noteName: string; hasSelection: boolean; properties?: string[] },
               private readonly onSubmit: (request: Request) => void) {
     super(app);
   }
@@ -30,11 +30,12 @@ export class RequestModal extends Modal {
     const input = contentEl.createEl("textarea", {
       cls: "obsidian-agent-request-input",
       attr: { placeholder: this.about.hasSelection ? "What should it do with the selection?"
-                                                   : "What should it do?", rows: "4" },
+                : this.about.properties?.length ? "What should it do with the property?" : "What should it do?",
+              rows: "4" },
     });
 
     let include = true;
-    const label = includeLabel(this.about.noteName, this.about.hasSelection);
+    const label = includeLabel(this.about.noteName, this.about.hasSelection, this.about.properties);
     if (label) {
       new Setting(contentEl)
         .setName(label)

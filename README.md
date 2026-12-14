@@ -109,8 +109,9 @@ macOS, a program installed with Homebrew is found by its name; a full path alway
   machine; each site asks once per conversation. Web search comes from an MCP server of your choice.
 - **MCP servers** — tools from other programs on your computer or from HTTP services, if you want to extend what
   the agent can reach.
-- **Commands and a CLI** — ask an agent about the open note or the selection from the command palette, or run the
-  agent from a terminal with `obsidian agent:ask` while Obsidian is running.
+- **Commands and a CLI** — ask an agent about the open note or the selection from the command palette, about a note
+  or a property from its right-click menu, or run the agent from a terminal with `obsidian agent:ask` while Obsidian
+  is running.
 
 The tools, grouped as the Agents page shows them — each agent gets only the ones it lists:
 

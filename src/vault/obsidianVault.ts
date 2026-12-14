@@ -55,6 +55,21 @@ export const HIDDEN_WINDOW_MOVE = "Error: Obsidian's window is minimized, and wh
   + "moving a note and updating the links to it. Nothing was moved. Ask the user to bring the Obsidian window up, "
   + "then try again.";
 
+/**
+ * Whether `FileManager.trashFile` moved the file. Since Obsidian 1.15.1 it resolves to `false` when the system trash
+ * refused the file, and no longer falls back to `.trash/` (#434); earlier versions resolve to `undefined`, so only
+ * `false` is a refusal.
+ */
+export function trashed(result: unknown): boolean {
+  return result !== false;
+}
+
+/** Why a file is still there after the system trash refused it, and what the user can do. */
+export function trashRefused(path: string): string {
+  return `the system trash refused '${path}', so it is still in the vault. To delete it, set Settings → Files and `
+    + "links → Deleted files to the vault's .trash folder, or move it by hand";
+}
+
 /** Some adapters hand paths back with a leading "/" when listing the root. */
 function clean(path: string): string {
   return path.replace(/^\/+/, "");
@@ -183,8 +198,31 @@ export function obsidianVault(app: App, options: { record?: Recorder | false } =
     await app.vault.create(normalized, text);
   };
 
+  // Obsidian 1.16's FileManager.createNewNote (#435): checked at run time, as the plugin supports 1.13 on
+  const fileManager = app.fileManager as unknown as {
+    createNewNote?: (options: { parent?: TFolder; name?: string }) => Promise<TFile>;
+    getNewFileParent(sourcePath: string): TFolder;
+  };
+  const newNote: VaultPort["newNote"] = typeof fileManager.createNewNote !== "function" ? undefined : {
+    folder: () => {
+      const folder = fileManager.getNewFileParent("");
+      return folder && !folder.isRoot() ? folder.path : "";
+    },
+    create: async (path) => {
+      writes += 1;
+      const normalized = normalizePath(path);
+      const parentPath = normalized.split("/").slice(0, -1).join("/");
+      await ensureFolder(app, parentPath);
+      const parent = parentPath ? app.vault.getFolderByPath(parentPath) ?? undefined : app.vault.getRoot();
+      const file = await fileManager.createNewNote!({ parent, name: normalized.split("/").pop()!.replace(/\.md$/i, "") });
+      record()?.({ op: "create", path: file.path, before: null, after: await app.vault.read(file) });
+      return file.path;
+    },
+  };
+
   return {
     ...(options.record ? { record: options.record } : {}),
+    ...(newNote ? { newNote } : {}),
     files: async () => (await walk()).files,
     folders: async () => (await walk()).folders,
     isFile: async (path) => (await kind(path)) === "file",
@@ -243,7 +281,9 @@ export function obsidianVault(app: App, options: { record?: Recorder | false } =
       // own trash follows (#322) — for an undone note, a conversation and an agent alike. A file in a dot folder
       // (.sessions/, .agents/) is not in its index: the same choice, by hand
       if (file instanceof TFile) {
-        await app.fileManager.trashFile(file);
+        // Since Obsidian 1.15.1 a refused system trash resolves to false, with no fallback to .trash/ (#434):
+        // nothing was deleted, so nothing is recorded, and the caller (undo, deleting a conversation) says why
+        if (!trashed(await app.fileManager.trashFile(file))) throw new Error(trashRefused(normalized));
       } else if (await adapter.exists(normalized)) {
         const option = (app.vault as unknown as { getConfig?(key: string): unknown }).getConfig?.("trashOption");
         if (option === "none") await adapter.remove(normalized);

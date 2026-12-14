@@ -11,14 +11,14 @@ describe("search_vault (#416)", () => {
     expect(queryTerms("")).toEqual([]);
   });
 
-  it("finds a note whose words are on different lines, in any order, and not one with only some of them", async () => {
+  it("finds a note whose words are on different lines, in any order, before one with only some of them (#317)", async () => {
     const vault = await makeVault({
-      "split.md": "The atlas kickoff\nnothing here\nthe budget was approved",
       "atlas-only.md": "The atlas kickoff only",
+      "split.md": "The atlas kickoff\nnothing here\nthe budget was approved",
     });
-    const result = await vault.tool("search_vault").run({ query: "budget atlas" });
-    expect(result).toContain("split.md");
-    expect(result).not.toContain("atlas-only.md");
+    const lines = (await vault.tool("search_vault").run({ query: "budget atlas" })).split("\n");
+    expect(lines[0].startsWith("split.md (2 of 2 words):")).toBe(true);
+    expect(lines[1].startsWith("atlas-only.md (1 of 2 words):")).toBe(true);
   });
 
   it("matches a quoted phrase as one run of words, and not the same words in another order", async () => {
@@ -52,8 +52,8 @@ describe("search_vault (#416)", () => {
     });
     const phrase = await vault.tool("search_vault").run({ query: "budget atlas" });
     const phraseLines = phrase.split("\n");
-    expect(phraseLines[0].startsWith("z-phrase.md:")).toBe(true);
-    expect(phraseLines[1].startsWith("a-split.md:")).toBe(true);
+    expect(phraseLines[0].startsWith("z-phrase.md (2 of 2 words):")).toBe(true);
+    expect(phraseLines[1].startsWith("a-split.md (2 of 2 words):")).toBe(true);
 
     const named = await makeVault({
       "a-plain.md": "budget one\natlas two\nbudget three\natlas four\nbudget five\natlas six",
@@ -61,8 +61,8 @@ describe("search_vault (#416)", () => {
     });
     const byName = await named.tool("search_vault").run({ query: "budget atlas" });
     const nameLines = byName.split("\n");
-    expect(nameLines[0].startsWith("z-atlas.md:")).toBe(true);
-    expect(nameLines[1].startsWith("a-plain.md:")).toBe(true);
+    expect(nameLines[0].startsWith("z-atlas.md (2 of 2 words):")).toBe(true);
+    expect(nameLines[1].startsWith("a-plain.md (2 of 2 words):")).toBe(true);
   });
 
   it("sort=modified lists the newest note first", async () => {

@@ -37,6 +37,15 @@ function propertyValues(app: App, property: string): Map<string, number> {
   return counts;
 }
 
+/** The note properties the vault's notes have, for a count_by name no row has (#429). */
+function propertyNames(app: App): string[] {
+  const names = new Set<string>();
+  for (const file of app.vault.getMarkdownFiles()) {
+    for (const key of Object.keys(app.metadataCache.getFileCache(file)?.frontmatter ?? {})) names.add(key);
+  }
+  return [...names];
+}
+
 /** The `.base` file *path* names: as given, with `.base` added, or found by its name anywhere in the vault. */
 function findBase(app: App, path: string): TFile | null {
   const given = path.trim().replace(/\\/g, "/").replace(/^\/+/, "");
@@ -61,14 +70,18 @@ export function makeBasesTools(app: App, scope: string[] | null): Tool[] {
   if (!basesAvailable()) return [];
 
   const queryBase = defineTool("query_base", async (args) => {
-    const path = args.str("base").trim();
     const definition = args.str("definition").trim();
+    // Only note given (#432): a Base is in that note, as with a note named as base — the one Base it holds is run
+    const path = args.str("base").trim() || (definition ? "" : args.str("note").trim());
     // Both, to run a saved Base with other filters: say what each one does, and how the filters are written (#270)
     if (path && definition) {
       return "Error: give base or definition, not both. base runs a saved .base file as it is; definition runs a Base "
         + `you write. To filter differently from '${path}', pass only definition.\n\n${BASE_SYNTAX}`;
     }
-    if (!path && !definition) return "Error: give base (a .base file) or definition (a Base's YAML)";
+    if (!path && !definition) {
+      return "Error: give base (a .base file) or definition (a Base's YAML). A Base embedded in a note is a ```base "
+        + "code block: read the note (read_note), then pass that YAML as definition, with note set to the note.";
+    }
     // A minimized window runs nothing on time (#207)
     if (windowHidden()) {
       return "Error: Obsidian's window is minimized, and while it is, Obsidian does not run a Base. Ask the user to "
@@ -130,7 +143,7 @@ export function makeBasesTools(app: App, scope: string[] | null): Tool[] {
     const hints = definition ? filterHints(definition, rows.length > 0, (property) => propertyValues(app, property)) : "";
     const withHints = (text: string): string => (hints ? `${text}\n\n${hints}` : text);
     if (rows.length && countBy) {
-      const counted = countTable(result.columns, result.ids, result.cells, countBy);
+      const counted = countTable(result.columns, result.ids, result.cells, countBy, () => propertyNames(app));
       return counted.startsWith("Error:") ? counted : withHints(`${head}, counted by ${countBy}:\n\n${counted}`);
     }
     if (rows.length) {

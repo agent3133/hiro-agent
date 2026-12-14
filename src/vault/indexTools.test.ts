@@ -116,6 +116,24 @@ describe("delete_note", () => {
     expect(answer).toContain("'Smoke/Nowhere.md'");
     expect(answer.startsWith("Error:")).toBe(true);
   });
+
+  it("answers an error, leaves the note and keeps nothing for undo when the system trash refuses (#434)", async () => {
+    t.app.fileManager.trashResult = false;
+    const changes: unknown[] = [];
+    const vault = obsidianVault(t.app as never, { record: (change) => void changes.push(change) });
+    const tool = makeIndexTools(t.app as never, vault, null).find((candidate) => candidate.name === "delete_note")!;
+    const answer = await tool.run({ path: "Smoke/Beta.md" });
+    expect(answer.startsWith("Error: the system trash refused")).toBe(true);
+    expect(await obsidianVault(t.app as never).isFile("Smoke/Beta.md")).toBe(true);
+    expect(changes).toEqual([]);
+  });
+
+  it("still deletes on an Obsidian before 1.15.1, whose trashFile resolves to nothing (#434)", async () => {
+    t.app.fileManager.trashResult = undefined;
+    const answer = await run("delete_note", { path: "Smoke/Beta.md" });
+    expect(answer.startsWith("Moved note 'Smoke/Beta.md' to")).toBe(true);
+    expect(await obsidianVault(t.app as never).isFile("Smoke/Beta.md")).toBe(false);
+  });
 });
 
 describe("move_note (#420)", () => {
@@ -161,5 +179,38 @@ describe("a folder-restricted toolset (#420)", () => {
     const vault = obsidianVault(t.app as never);
     expect(await vault.isFile("Smoke/Beta.md")).toBe(true);
     expect(await vault.isFile("Elsewhere/Beta.md")).toBe(false);
+  });
+});
+
+describe("move_note onto the note itself (#263)", () => {
+  const ALPHA_IN_PROJECTS = "# Alpha in Projects\n\nA note about Alpha.\n";
+  const OTHER_IN_PROJECTS = "# Other\n";
+
+  beforeEach(async () => {
+    await t.cleanup();
+    t = await makeApp({ "Projects/Alpha.md": ALPHA_IN_PROJECTS, "Projects/Other.md": OTHER_IN_PROJECTS });
+  });
+
+  it("says the source and target are the same note, and leaves the note unchanged", async () => {
+    const answer = await run("move_note", { from_path: "Projects/Alpha.md", to_path: "Projects/Alpha.md" });
+    expect(answer).toBe("Error: from_path and to_path are the same note; to rename it, give a new name");
+    const vault = obsidianVault(t.app as never);
+    expect(await vault.isFile("Projects/Alpha.md")).toBe(true);
+    expect(await vault.read("Projects/Alpha.md")).toBe(ALPHA_IN_PROJECTS);
+  });
+
+  it("calls a move to the same note the same error when the paths are bare, and does not say the note already exists", async () => {
+    const answer = await run("move_note", { from_path: "Projects/Alpha", to_path: "Alpha" });
+    expect(answer).toBe("Error: from_path and to_path are the same note; to rename it, give a new name");
+    expect(answer).not.toContain("a note already exists");
+    expect(await obsidianVault(t.app as never).read("Projects/Alpha.md")).toBe(ALPHA_IN_PROJECTS);
+  });
+
+  it("still refuses a move onto a different note that already exists, and changes neither", async () => {
+    const answer = await run("move_note", { from_path: "Projects/Alpha.md", to_path: "Projects/Other.md", update_links: false });
+    expect(answer).toBe("Error: a note already exists at 'Projects/Other.md'");
+    const vault = obsidianVault(t.app as never);
+    expect(await vault.read("Projects/Alpha.md")).toBe(ALPHA_IN_PROJECTS);
+    expect(await vault.read("Projects/Other.md")).toBe(OTHER_IN_PROJECTS);
   });
 });

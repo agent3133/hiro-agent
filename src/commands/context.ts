@@ -11,6 +11,8 @@
 export type NoteContext = {
   active_note?: string;
   selection?: string;
+  /** The properties a property's menu was opened on (#435). */
+  properties?: string[];
 };
 
 /** A page or two. Larger is almost always a select-all by accident, and it would crowd the model's context. */
@@ -26,19 +28,25 @@ export interface BuiltContext {
  * The note's path, and the selection when there is one — or nothing, when the user unticked "Include".
  * An empty result is `undefined`, so the message carries no `context` key at all.
  */
-export function buildContext(notePath: string, selection: string, include: boolean): BuiltContext {
+export function buildContext(notePath: string, selection: string, include: boolean,
+                             properties: string[] = []): BuiltContext {
   if (!include) return { context: undefined, truncated: false };
   const context: NoteContext = {};
   if (notePath) context.active_note = notePath;
+  if (properties.length) context.properties = [...properties];
   const truncated = selection.length > MAX_SELECTION;
   if (selection.trim()) context.selection = truncated ? selection.slice(0, MAX_SELECTION) : selection;
   return { context: Object.keys(context).length ? context : undefined, truncated };
 }
 
 /** The label of the "Include …" box in the request dialog, or "" when there is nothing to include. */
-export function includeLabel(noteName: string, hasSelection: boolean): string {
-  if (hasSelection && noteName) return `Include the selection and "${noteName}"`;
-  if (hasSelection) return "Include the selection";
-  if (noteName) return `Include "${noteName}"`;
-  return "";
+export function includeLabel(noteName: string, hasSelection: boolean, properties: string[] = []): string {
+  const parts: string[] = [];
+  if (properties.length) {
+    parts.push(`the ${properties.length === 1 ? "property" : "properties"} ${properties.map((p) => `"${p}"`).join(", ")}`);
+  }
+  if (hasSelection) parts.push("the selection");
+  if (noteName) parts.push(`"${noteName}"`);
+  if (!parts.length) return "";
+  return `Include ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0]}`;
 }

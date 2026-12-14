@@ -37,6 +37,7 @@ function onePagePdf(text = "Smoke page"): Buffer {
   return Buffer.from(body, "latin1");
 }
 
+const SEE_TEXT = "(if you cannot see images, call read_attachment again with as_text true for the text layer)";
 const ATTACHMENTS: Record<string, Buffer> = {
   // A 1×1 PNG
   "pixel.png": Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
@@ -279,7 +280,7 @@ try {
     check("an empty image file is refused", tool("read_attachment", { path: `${DIR}/empty.png` })
           === `Error: '${DIR}/empty.png' is empty (0 bytes), so there is no image to show`);
     const pdf = tool("read_attachment", { path: `${DIR}/one page.pdf` });
-    check("a PDF is rendered page by page", pdf === `PDF '${DIR}/one page.pdf' — 1 page(s):\nPage 1/1:\n[image]`, pdf);
+    check("a PDF is rendered page by page", pdf === `PDF '${DIR}/one page.pdf' — 1 page(s), as page images ${SEE_TEXT}:\nPage 1/1:\n[image]`, pdf);
     // Its text layer, for models without vision, and a page it does not have (#166, #167)
     const pdfText = tool("read_attachment", { path: `${DIR}/one page.pdf`, as_text: true });
     check("a PDF's text with as_text", pdfText === `PDF '${DIR}/one page.pdf' — 1 page(s), as text:\n\nPage 1/1:\nSmoke page`, pdfText);
@@ -288,7 +289,7 @@ try {
     check("a PDF with a text layer is read as text by default", textPdf.startsWith(`PDF '${DIR}/text page.pdf' — 1 page(s), as text:`)
           && textPdf.includes("Invoice 2026-118.") && textPdf.endsWith("read it with as_text false.]"), textPdf);
     const textPdfImages = tool("read_attachment", { path: `${DIR}/text page.pdf`, as_text: false });
-    check("as_text false shows its pages", textPdfImages === `PDF '${DIR}/text page.pdf' — 1 page(s):\nPage 1/1:\n[image]`, textPdfImages);
+    check("as_text false shows its pages", textPdfImages === `PDF '${DIR}/text page.pdf' — 1 page(s), as page images ${SEE_TEXT}:\nPage 1/1:\n[image]`, textPdfImages);
     // A page as Obsidian embeds it (#386)
     const embedded = tool("read_attachment", { path: `![[${DIR}/text page.pdf#page=1]]` });
     // Page 1 of a one-page PDF is all of it, which the answer calls "1 page(s)"
@@ -341,6 +342,9 @@ try {
     const nothing = tool("query_base", { definition: "filters:\n  and:\n    - file.hasTag(\"no-such-tag-anywhere\")\n" });
     check("a definition that matches nothing says how filters are written", nothing.includes("no note matches its filters")
           && nothing.includes("A definition's filters, for example:"), nothing);
+    const neither = tool("query_base", {});
+    check("with neither base nor definition, the error says to read the note and pass its block as definition (#432)",
+          neither.startsWith("Error: give base") && neither.includes("read_note") && neither.includes("as definition"), neither);
     check("…and is withheld from an agent limited to some folders", tool("query_base", { base: "Smoke" }, [`scope=${DIR}`])
           === "Error: no tool 'query_base'");
     rmSync(join(vaultPath, DIR, "Smoke.base"), { force: true });

@@ -12,7 +12,9 @@ import { getAllTags, parseLinktext, TFile, type App, type TAbstractFile } from "
 import { checkNoteName, noteFile, PathError, safeResolve, stem } from "../core/paths";
 import { defineTool, type Tool } from "../core/tools/tool";
 import { notFound, resolveExistingNote, suggestNotes, type VaultPort } from "../core/vault";
-import { ensureFolder, HIDDEN_WINDOW_MOVE, noteWrite, recordChange, windowHidden, writeCount } from "./obsidianVault";
+import {
+  ensureFolder, HIDDEN_WINDOW_MOVE, noteWrite, recordChange, trashed, trashRefused, windowHidden, writeCount,
+} from "./obsidianVault";
 import { Scope } from "../core/scope";
 
 /** How long Obsidian may need to index a note we just wrote — Python's INDEX_SETTLE_S. */
@@ -238,7 +240,8 @@ export function makeIndexTools(app: App, vault: VaultPort, scope: string[] | nul
     // Where "the trash" is, is the user's choice (Settings → Files and links → Deleted files). `vault.getConfig` is
     // not in the published API: read only, and without it the message names no place rather than failing (#173)
     const option = (app.vault as unknown as { getConfig?(key: string): unknown }).getConfig?.("trashOption");
-    await app.fileManager.trashFile(target);
+    // Nothing moved, nothing recorded: the model must not believe the note is gone (#434)
+    if (!trashed(await app.fileManager.trashFile(target))) return `Error: ${trashRefused(resolved)}.`;
     record();
     if (option === "local") {
       return `Moved ${kind} '${resolved}' to ${TRASH}/ (restore it with move_note, or delete permanently)${noUndo}`;
@@ -326,6 +329,11 @@ export function makeIndexTools(app: App, vault: VaultPort, scope: string[] | nul
     if (toProblem) return `Error: invalid note path '${toPath}': ${toProblem}`;
     const destination = checked(toPath);
     if (destination.error) return destination.error;
+    // The note in the way was the one being moved, and "already exists" sent a model looking for another (#263).
+    // A change of case alone is a rename, and goes on
+    if (destination.resolved === source) {
+      return "Error: from_path and to_path are the same note; to rename it, give a new name";
+    }
     if (await exists(destination.resolved)) return `Error: a note already exists at '${toPath}'`;
     const file = app.vault.getAbstractFileByPath(source);
     // Refused rather than left hanging until the turn times out: a minimized window never finishes it (#207)

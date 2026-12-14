@@ -7,7 +7,7 @@
  * command can be given one in Obsidian's Hotkeys settings.
  */
 
-import { Notice, Plugin } from "obsidian";
+import { type EventRef, type Menu, Notice, Plugin, requireApiVersion, TFile } from "obsidian";
 
 import type { AgentSummary } from "../api/types";
 import { AgentPicker } from "./AgentPicker";
@@ -59,6 +59,29 @@ export class AgentCommands {
         .setIcon("bot")
         .onClick(() => this.ask(this.host.defaultAgent(), selection)));
     }));
+    // A file's right-click menu (#435): in Files, and since Obsidian 1.16.1 also on Bases cards, in search results,
+    // the quick switcher and links. The request is about that file, whichever note is open
+    this.plugin.registerEvent(this.plugin.app.workspace.on("file-menu", (menu, file) => {
+      if (!(file instanceof TFile)) return;
+      menu.addItem((item) => item
+        .setTitle(file.extension === "md" ? "Ask the agent about this note" : "Ask the agent about this file")
+        .setIcon("bot")
+        .onClick(() => this.ask(this.host.defaultAgent(), "", file)));
+    }));
+    // A property's menu (Obsidian 1.16.0): in a note's properties, and a Bases column. Only where Obsidian has it
+    if (requireApiVersion("1.16.0")) {
+      const workspace = this.plugin.app.workspace as unknown as {
+        on(name: "property-menu", callback: (menu: Menu, properties: string[], source: string) => unknown): EventRef;
+      };
+      this.plugin.registerEvent(workspace.on("property-menu", (menu, properties) => {
+        if (!properties.length) return;
+        menu.addItem((item) => item
+          .setTitle(properties.length === 1 ? "Ask the agent about this property" : "Ask the agent about these properties")
+          .setIcon("bot")
+          // With the open note: the one whose properties these are, or the Base whose column it is
+          .onClick(() => this.ask(this.host.defaultAgent(), "", this.plugin.app.workspace.getActiveFile(), properties)));
+      }));
+    }
   }
 
   /**
@@ -90,8 +113,12 @@ export class AgentCommands {
     new AgentPicker(this.plugin.app, agents, (agent) => this.ask(agent.name)).open();
   }
 
-  /** Open the request box for *agent*, about the active note and whatever is selected in it. */
-  ask(agent: string, selection = this.currentSelection()): void {
+  /**
+   * Open the request box for *agent*, about *note* (the active note unless a menu named another) and whatever is
+   * selected in it, and about *properties* when a property's menu asked.
+   */
+  ask(agent: string, selection = this.currentSelection(), note: TFile | null = this.plugin.app.workspace.getActiveFile(),
+      properties: string[] = []): void {
     if (!this.host.agents().some((known) => known.name === agent)) {
       // A command left from an agent that is gone, on an Obsidian too old to remove it — or no runtime at all
       new Notice(this.host.agents().length
@@ -99,12 +126,11 @@ export class AgentCommands {
         : "There are no agents. Check Settings → Hiro Agent → Agents.");
       return;
     }
-    const file = this.plugin.app.workspace.getActiveFile();
-    const notePath = file?.path ?? "";
+    const notePath = note?.path ?? "";
     new RequestModal(this.plugin.app,
-                     { agent, noteName: file?.basename ?? "", hasSelection: selection.trim().length > 0 },
+                     { agent, noteName: note?.basename ?? "", hasSelection: selection.trim().length > 0, properties },
                      ({ message, include }) => {
-      const built = buildContext(notePath, selection, include);
+      const built = buildContext(notePath, selection, include, properties);
       if (built.truncated) new Notice(`The selection was long; the agent gets its first ${MAX_SELECTION} characters.`);
       void this.host.run(agent, message, built.context);
     }).open();

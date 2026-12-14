@@ -175,6 +175,9 @@ export function makeMetadataTools(vault: VaultPort, scope: string[] | null = nul
     const stored = parseValue(args.str("value"));
     await modifyFile(vault, resolved, (text) => setFrontmatter(text, { [key]: stored }));
     return `Set ${key} to ${shown(stored)} in '${resolved}'` + await formHint(vault, scope, resolved, key, stored);
+  }, {
+    // The description's "unquoted null" sent as JSON null removes the property too (#428)
+    nullAs: { value: "null" },
   });
 
   return [getMetadata, updateMetadata];

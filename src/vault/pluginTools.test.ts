@@ -98,3 +98,35 @@ describe("makePluginTools: daily notes", () => {
     expect(await toolNamed(t, "daily_note").run({ date: "soon" })).toMatch(/^Error: 'soon' is not a date/);
   });
 });
+
+describe("makePluginTools: create_tasknote dates (#431)", () => {
+  async function withTaskNotes(): Promise<{ t: TestApp; created: Record<string, unknown>[] }> {
+    const t = await makeApp({});
+    test = t;
+    const created: Record<string, unknown>[] = [];
+    (t.app as unknown as { plugins: unknown }).plugins = {
+      getPlugin: () => ({ taskService: { createTask: async (data: Record<string, unknown>) => { created.push(data); return {}; } } }),
+    };
+    return { t, created };
+  }
+
+  it("refuses 'tomorrow' and 'next friday', names the format and today's date, and creates nothing", async () => {
+    const { t, created } = await withTaskNotes();
+    const today = moment().format("YYYY-MM-DD");
+    const tomorrow = moment().add(1, "day").format("YYYY-MM-DD");
+    const scheduled = await toolNamed(t, "create_tasknote").run({ title: "Toner", scheduled: "tomorrow" });
+    expect(scheduled).toMatch(/^Error: scheduled must be a date as YYYY-MM-DD .*not 'tomorrow'/);
+    expect(scheduled).toContain(`Today is ${today}, tomorrow is ${tomorrow}`);
+    expect(await toolNamed(t, "create_tasknote").run({ title: "Toner", due: "next friday" }))
+      .toMatch(/^Error: due must be a date as YYYY-MM-DD .*not 'next friday'/);
+    expect(await toolNamed(t, "create_tasknote").run({ title: "Toner", due: "2026-02-30" })).toMatch(/^Error: due must be/);
+    expect(created).toEqual([]);
+  });
+
+  it("passes ISO dates, with or without a time, to TaskNotes", async () => {
+    const { t, created } = await withTaskNotes();
+    expect(await toolNamed(t, "create_tasknote").run({ title: "Toner", scheduled: "2026-11-17", due: "2026-11-18T09:30" }))
+      .toBe("Created TaskNotes task 'Toner'");
+    expect(created[0]).toMatchObject({ scheduled: "2026-11-17", due: "2026-11-18T09:30" });
+  });
+});

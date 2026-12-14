@@ -125,10 +125,27 @@ export function makeVaultTools(vault: VaultPort, scope: string[] | null = null, 
   };
   const readNotes = defineTool("read_notes", (args) => readMany(args), { within: readMany });
 
+  /** Where create_note writes *path*: a bare name goes where the user's own new notes go, when Obsidian says where
+   * that is (#435); a folder the agent may not write to leaves it at the vault's root, as before. The tool and its
+   * approval check both ask here, so the note that is asked about is the note that is written (#453). */
+  const newNotePath = (path: string): string => {
+    if (path.includes("/") || vault.newNote === undefined) return path;
+    const folder = vault.newNote.folder();
+    if (!folder) return path;
+    try {
+      safeResolve(`${folder}/${path}`, scope);
+      return `${folder}/${path}`;
+    } catch {
+      return path;
+    }
+  };
+
   const createNote = defineTool("create_note", async (args) => {
-    const path = noteFile(args.str("path"));
+    let path = noteFile(args.str("path"));
     const problem = checkNoteName(path);
     if (problem) return `Error: invalid note path '${path}': ${problem}`;
+    const bare = !path.includes("/") && vault.newNote !== undefined;
+    path = newNotePath(path);
     let resolved: string;
     try {
       resolved = safeResolve(path, scope);
@@ -157,6 +174,12 @@ export function makeVaultTools(vault: VaultPort, scope: string[] | null = null, 
           + "the same person or thing, use that note; if not, call create_note again with the same path.";
       }
     }
+    // An empty note given only a name starts from the user's template, as theirs do; a note with content is written
+    // as it is, so no template (or a plugin hooked on new notes) runs only to be overwritten
+    if (bare && !exists && !args.str("content")) {
+      const made = await vault.newNote!.create(resolved);
+      return `Created note at '${made}'`;
+    }
     await vault.write(resolved, args.str("content"));
     return `Created note at '${path}'`;
   }, {
@@ -168,7 +191,7 @@ export function makeVaultTools(vault: VaultPort, scope: string[] | null = null, 
       const path = noteFile(args.str("path"));
       if (checkNoteName(path)) return false;  // refused by the tool itself
       try {
-        return await vault.isFile(safeResolve(path, scope));
+        return await vault.isFile(safeResolve(newNotePath(path), scope));
       } catch {
         return false;  // outside the agent's folders: refused by the tool itself
       }
@@ -260,6 +283,11 @@ export function makeVaultTools(vault: VaultPort, scope: string[] | null = null, 
     const wanted = lf(args.str("old_text"));
     const replacement = lf(args.str("new_text"));
     const back = (value: string): string => (crlf ? value.replace(/\n/g, "\r\n") : value);
+    // The same text in and out changes nothing; "Edited" would have the model believe it done (#430)
+    if (wanted === replacement) {
+      return { answer: "Error: new_text is the same as old_text, so nothing would change. "
+                       + "Put the changed text in new_text." };
+    }
     const occurrences = text.split(wanted).length - 1;
     if (occurrences === 0) {
       // Spaces a model added or dropped at the ends of lines: one such match, and only it, is replaced

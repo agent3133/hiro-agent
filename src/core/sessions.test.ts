@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  compactSession, listSessions, loadSession, saveSession, sessionMeta, sessionPath, type SessionMessage,
+  compactSession, deleteSession, listSessions, loadSession, saveSession, sessionMeta, sessionPath, type SessionMessage,
 } from "./sessions";
 import { makeVault } from "./testing/vault";
 
@@ -317,6 +317,19 @@ describe("test_session_memory.py", () => {
     const s1Entry = sessions.find(s => s.name === "s1") ?? null;
     expect(s1Entry).not.toBeNull();
     expect(s1Entry!.connection).toBe("cloud");
+  });
+});
+
+describe("deleting a conversation when the system trash refuses it (#434)", () => {
+  it("rejects with the trash's refusal and keeps the conversation's note", async () => {
+    const vault = await makeVault(sessionNote("s1", makeSessionText([["hi", "there"]])));
+    const refusing = {
+      ...vault.vault,
+      remove: async (path: string) => { throw new Error(`the system trash refused '${path}'`); },
+    };
+
+    await expect(deleteSession(refusing, "s1")).rejects.toThrow("the system trash refused");
+    expect(await vault.exists(sessionPath("s1"))).toBe(true);
   });
 });
 

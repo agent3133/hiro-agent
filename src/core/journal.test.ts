@@ -260,3 +260,41 @@ describe("test_turn_journal.py", () => {
     });
   });
 });
+
+describe("undo when the system trash refuses a file (#434)", () => {
+  it("reports the note the system trash refused as refused, with why, and leaves it in the vault", async () => {
+    const { book, tool, vault } = await booked({});
+
+    book.begin("create one");
+    await tool("create_note").run({ path: "One.md", content: "one\n" });
+    const turn = book.finish()!;
+
+    const refusing = { ...vault.vault, remove: async () => { throw new Error("the system trash refused 'One.md'"); } };
+    const result = await book.undo(turn, refusing);
+
+    expect(result.refused).toHaveLength(1);
+    expect(result.refused[0].path).toBe("One.md");
+    expect(result.refused[0].reason).toContain("the system trash refused");
+    expect(result.restored).toEqual([]);
+    expect(await vault.exists("One.md")).toBe(true);
+    expect(turn.undone).toBe(false);
+  });
+
+  it("undoes the same turn once the trash takes the note: One.md goes and the turn is undone", async () => {
+    const { book, tool, vault } = await booked({});
+
+    book.begin("create one");
+    await tool("create_note").run({ path: "One.md", content: "one\n" });
+    const turn = book.finish()!;
+
+    const refusing = { ...vault.vault, remove: async () => { throw new Error("the system trash refused 'One.md'"); } };
+    await book.undo(turn, refusing);
+
+    const result = await book.undo(turn, vault.vault);
+
+    expect(result.refused).toEqual([]);
+    expect(result.restored).toEqual(["One.md"]);
+    expect(await vault.exists("One.md")).toBe(false);
+    expect(turn.undone).toBe(true);
+  });
+});

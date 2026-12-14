@@ -56,6 +56,11 @@ export function defineTool(name: string, run: (args: Args) => Promise<string>,
                              content?: (args: Args) => Promise<string | ContentPart[]>;
                              /** The answer fitted to *room* characters (Tool.runWithin). */
                              within?: (args: Args, room: number) => Promise<string>;
+                             /**
+                              * What a JSON null stands for, per argument, where the description gives null a meaning
+                              * (update_metadata's value, #428); elsewhere a null is a missing argument.
+                              */
+                             nullAs?: Record<string, unknown>;
                            } = {}): Tool {
   const exported = (specs as unknown as ToolSpec[]).find((s) => s.name === name);
   if (!exported) throw new Error(`no spec for tool '${name}' in specs.json`);
@@ -63,11 +68,14 @@ export function defineTool(name: string, run: (args: Args) => Promise<string>,
   const content = options.content;
   const within = options.within;
   const when = options.destructiveWhen;
-  return { ...spec, run: (raw) => run(readArgs(spec, raw)), destructive: options.destructive ?? false,
-           destructiveWhen: when ? (raw) => when(readArgs(spec, raw)) : undefined,
-           validate: (raw) => void readArgs(spec, raw), confirmArgs: options.confirmArgs,
-           runContent: content ? (raw) => content(readArgs(spec, raw)) : undefined,
-           runWithin: within ? (raw, room) => within(readArgs(spec, raw), room) : undefined };
+  const nullAs = options.nullAs ?? {};
+  const read = (raw: Record<string, unknown>): Args => readArgs(spec, Object.fromEntries(Object.entries(raw).map(
+    ([name, value]) => [name, value === null && name in nullAs ? nullAs[name] : value])));
+  return { ...spec, run: (raw) => run(read(raw)), destructive: options.destructive ?? false,
+           destructiveWhen: when ? (raw) => when(read(raw)) : undefined,
+           validate: (raw) => void read(raw), confirmArgs: options.confirmArgs,
+           runContent: content ? (raw) => content(read(raw)) : undefined,
+           runWithin: within ? (raw, room) => within(read(raw), room) : undefined };
 }
 
 /** Arguments as the tool body reads them: defaults filled in, strings a model sent for numbers and booleans read. */

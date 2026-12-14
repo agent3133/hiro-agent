@@ -233,5 +233,10 @@ export function toolConventions(tools: string[]): string {
     parts.push("Change a note's properties with update_metadata (to remove one, pass the value null); edit_note is "
                + "for the text below them.");
   }
+  // A model renamed task files with move_note to "move them to the new project" (#263, T8)
+  if (["list_tasknotes", "create_tasknote", "complete_tasknote"].some((name) => has.has(name))) {
+    parts.push("A task belongs to a project through its projects property ([[Project]] links); assigning or moving "
+               + "it to a project changes that property, not its folder.");
+  }
   return parts.length ? `\n\n---\n${parts.join(" ")}\n---` : "";
 }

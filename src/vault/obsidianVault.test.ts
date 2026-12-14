@@ -147,3 +147,35 @@ describe("writing, listing, removing and moving through the port (#420)", () => 
     expect(changes[1]).toMatchObject({ path: "Notes/fresh.md", before: "one", after: "two" });
   });
 });
+
+describe("remove when the system trash refuses (#434)", () => {
+  it("rejects with 'the system trash refused' and leaves the note in place, recording nothing, when the trash refuses it", async () => {
+    t.app.fileManager.trashResult = false;
+    const changes: { op: string; path: string; before: string | null; after: string | null }[] = [];
+    const vault = obsidianVault(t.app as never, { record: (change) => void changes.push(change) });
+    await expect(vault.remove("Notes/plain.md")).rejects.toThrow("the system trash refused");
+    expect(await port().isFile("Notes/plain.md")).toBe(true);
+    expect(changes).toEqual([]);
+  });
+
+  it("records one delete of the note, with its text before and nothing after, when the trash takes it", async () => {
+    t.app.fileManager.trashResult = true;
+    t.app.vault.config.trashOption = "local";
+    const changes: { op: string; path: string; before: string | null; after: string | null }[] = [];
+    const vault = obsidianVault(t.app as never, { record: (change) => void changes.push(change) });
+    await vault.remove("Notes/plain.md");
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ op: "delete", path: "Notes/plain.md", before: "PLAIN", after: null });
+  });
+
+  it("removes the note and records one delete when the trash answers nothing, as Obsidian before 1.15.1 did", async () => {
+    t.app.fileManager.trashResult = undefined;
+    t.app.vault.config.trashOption = "local";
+    const changes: { op: string; path: string; before: string | null; after: string | null }[] = [];
+    const vault = obsidianVault(t.app as never, { record: (change) => void changes.push(change) });
+    await vault.remove("Notes/plain.md");
+    expect(await port().isFile("Notes/plain.md")).toBe(false);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ op: "delete", path: "Notes/plain.md", before: "PLAIN", after: null });
+  });
+});

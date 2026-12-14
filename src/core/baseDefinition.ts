@@ -6,6 +6,8 @@
 
 import { parse, stringify } from "yaml";
 
+import { getCloseMatches } from "./difflib";
+
 /** The Bases view type the plugin registers to receive a query's result (vault/basesQuery.ts). */
 export const QUERY_VIEW_TYPE = "agent-query";
 
@@ -136,9 +138,12 @@ export function withColumn(prepared: string, property: string): string {
 /**
  * The rows counted per value of one column (#267, #389): models that count 85 rows by hand get it wrong, differently
  * each time. *cells* holds each row's values, one per column, a list property's items each on their own. The rows'
- * count per value, the most first; or an error naming the columns when *by* is none of them.
+ * count per value, the most first; or an error naming the columns when *by* is none of them. When no row has a
+ * value for *by*, the name is likely wrong ("project" for "projects", #429): the answer says so and names the
+ * columns, and the close names among them and *properties* (the vault's property names, asked for only then).
  */
-export function countTable(columns: string[], ids: string[], cells: string[][][], by: string): string {
+export function countTable(columns: string[], ids: string[], cells: string[][][], by: string,
+                           properties: () => string[] = () => []): string {
   const wanted = propertyKey(by);
   const index = ids.findIndex((id, i) => propertyKey(id) === wanted || propertyKey(columns[i] ?? "") === wanted);
   if (index < 0) {
@@ -156,6 +161,16 @@ export function countTable(columns: string[], ids: string[], cells: string[][][]
   counts.delete("(empty)");
   const sorted = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   if (empty) sorted.push(["(empty)", empty]);
+  if (!counts.size && empty) {
+    const others = ids.map((id, i) => [id, columns[i] ?? id]).filter((_, i) => i !== index);
+    const names = [...new Set([...others.map(([id]) => propertyKey(id)), ...properties().map(propertyKey)])]
+      .filter((name) => name && name !== wanted);
+    const close = getCloseMatches(wanted, names, 3, 0.6);
+    return `No row has a value for '${by}', so all ${empty} are counted as (empty).`
+      + (others.length ? ` The result's columns: ${others.map(([, c]) => `'${c}'`).join(", ")}.` : "")
+      + (close.length ? ` Did you mean ${close.map((c) => `'${c}'`).join(" or ")}?` : "")
+      + "\n\n" + rowsTable([columns[index], "rows"], [["(empty)", String(empty)]], 1);
+  }
   return rowsTable([columns[index], "rows"], sorted.map(([value, n]) => [value, String(n)]), sorted.length)
     + (several ? "\n\nA row with several values is counted once under each of them." : "");
 }

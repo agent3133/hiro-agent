@@ -169,6 +169,24 @@ describe("dispatch by type", () => {
 });
 
 describe("PDFs", () => {
+  it("tells a model that cannot see the page images to ask for the text (#433)", async () => {
+    const page = { getViewport: () => ({ width: 2, height: 2 }), render: () => ({ promise: Promise.resolve() }),
+                   getTextContent: async () => ({ items: [] }) };
+    stubPdfJs({ getDocument: () => ({ promise: Promise.resolve({ numPages: 1, getPage: async () => page, destroy: async () => {} }) }) });
+    const globals = globalThis as unknown as { createEl?: unknown };
+    const before = globals.createEl;
+    globals.createEl = () => ({ getContext: () => ({}), toDataURL: () => "data:image/png;base64,AAAA" });
+    let parts: { type: string; text?: string }[] = [];
+    try {
+      parts = await toolFor().runContent!({ path: "Docs/r.pdf", as_text: false }) as typeof parts;
+    } finally {
+      globals.createEl = before;
+    }
+    expect(parts).toBeInstanceOf(Array);
+    expect(parts[0].text).toContain("as page images");
+    expect(parts[0].text).toContain("as_text true");
+  });
+
   it("reads a PDF with text on its pages as text, page by page", async () => {
     stubPdf(["x".repeat(300), "y".repeat(300)]);
     const answer = await toolFor().run({ path: "Docs/r.pdf" });

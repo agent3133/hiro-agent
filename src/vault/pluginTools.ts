@@ -49,6 +49,15 @@ async function coreSettings(app: App, id: string): Promise<Record<string, unknow
 
 const text = (value: unknown, fallback: string): string => (typeof value === "string" && value.trim() ? value.trim() : fallback);
 
+/** A TaskNotes date is YYYY-MM-DD, with a time after a T when it has one; "tomorrow" shows on no day (#431). */
+export function dateProblem(field: string, value: string, today: string, tomorrow: string): string {
+  if (!value || /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$/.test(value) && clock(value.slice(0, 10), ["YYYY-MM-DD"], true).isValid()) {
+    return "";
+  }
+  return `Error: ${field} must be a date as YYYY-MM-DD (optionally with a time: YYYY-MM-DDTHH:mm), not '${value}'. `
+    + `Today is ${today}, tomorrow is ${tomorrow}; work out other days from today. Nothing was created.`;
+}
+
 /** A title without one pair of surrounding quotes — `_unquoted` (tasknotes.py). */
 function unquoted(title: string): string {
   const trimmed = title.trim();
@@ -138,6 +147,14 @@ export function makePluginTools(app: App, vault: VaultPort, scope: string[] | nu
     const createTask = tasknotes.taskService?.createTask;
     if (typeof createTask !== "function") {
       return "Error: this version of TaskNotes offers no way for another plugin to create a task; update TaskNotes.";
+    }
+    const now = clock();
+    const today = now.format("YYYY-MM-DD");
+    const tomorrow = clock(today, ["YYYY-MM-DD"]) as unknown as { add(n: number, unit: string): { format(p: string): string } };
+    const tomorrowDate = tomorrow.add(1, "day").format("YYYY-MM-DD");
+    for (const field of ["due", "scheduled"]) {
+      const problem = dateProblem(field, args.str(field).trim(), today, tomorrowDate);
+      if (problem) return problem;
     }
     const projects = list(args.str("projects"))?.map((p) => (p.startsWith("[[") ? p : `[[${p}]]`));
     const data: Record<string, unknown> = {

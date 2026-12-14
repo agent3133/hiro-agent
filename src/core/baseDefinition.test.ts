@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { parse } from "yaml";
 import {
   BASE_SYNTAX, embeddedBases, prepareBase, rowsTable, QUERY_VIEW_TYPE, PreparedBase,
@@ -312,6 +312,74 @@ describe("count_by (#267)", () => {
     const added = parse(withColumn(prepared, "projects")) as { views: { order: string[] }[] };
     expect(added.views[0].order).toEqual(["file.name", "status", "projects"]);
     expect(withColumn(prepared, "note.status")).toBe(prepared);
+  });
+});
+
+describe("count_by names the column when no row has a value (#429)", () => {
+  const dataRows = (table: string) => table.split("\n").slice(2).filter((line) => line.startsWith("| "));
+
+  it("says no row has the property, names the other columns, suggests the close name, and counts the rest as (empty)", () => {
+    const columns = ["file", "projects", "status", "project"];
+    const cells = [
+      [["a.md"], ["[[A]]"], ["open"], []],
+      [["b.md"], [], ["done"], []],
+      [["c.md"], ["[[B]]"], ["open"], []],
+    ];
+    const answer = countTable(columns, columns, cells, "project");
+    expect(answer.startsWith("No row has a value for 'project', so all 3 are counted as (empty).")).toBe(true);
+    expect(answer).toContain("The result's columns: 'file', 'projects', 'status'.");
+    expect(answer).toContain("Did you mean 'projects'?");
+    expect(answer.endsWith("| (empty) | 3 |")).toBe(true);
+  });
+
+  it("suggests a close name from the vault's property names given by the properties callback", () => {
+    const columns = ["file", "project"];
+    const cells = [[["a.md"], []], [["b.md"], []]];
+    const answer = countTable(columns, columns, cells, "project", () => ["projects", "due"]);
+    expect(answer).toContain("Did you mean 'projects'?");
+  });
+
+  it("does not suggest a name when no other column is close to it and the callback gives none", () => {
+    const columns = ["file", "project"];
+    const cells = [[["a.md"], []], [["b.md"], []]];
+    expect(countTable(columns, columns, cells, "project")).not.toContain("Did you mean");
+  });
+
+  it("says no row has the property, with no suggestion, when no column or property is similar", () => {
+    const columns = ["file", "status", "zzz"];
+    const cells = [[["a.md"], ["open"], []], [["b.md"], ["done"], []]];
+    const answer = countTable(columns, columns, cells, "zzz");
+    expect(answer.startsWith("No row has a value for 'zzz', so all 2 are counted as (empty).")).toBe(true);
+    expect(answer).not.toContain("Did you mean");
+  });
+
+  it("does not ask for the vault's property names when a row has a value, and answers the plain table", () => {
+    const columns = ["file", "project"];
+    const cells = [
+      [["a.md"], ["Alpha"]],
+      [["b.md"], ["Alpha"]],
+      [["c.md"], ["Beta"]],
+    ];
+    const properties = vi.fn(() => ["projects", "due"]);
+    const answer = countTable(columns, columns, cells, "project", properties);
+    expect(properties).not.toHaveBeenCalled();
+    expect(answer).not.toContain("No row has a value");
+    expect(answer).toBe(countTable(columns, columns, cells, "project"));
+    expect(answer.split("\n")[0]).toBe("| project | rows |");
+    expect(dataRows(answer)).toEqual(["| Alpha | 2 |", "| Beta | 1 |"]);
+  });
+
+  it("with some rows valued and some empty, has no 'No row has a value' sentence, and (empty) comes last", () => {
+    const columns = ["file", "project"];
+    const cells = [
+      [["a.md"], ["Alpha"]],
+      [["b.md"], []],
+      [["c.md"], ["Alpha"]],
+    ];
+    const answer = countTable(columns, columns, cells, "project");
+    expect(answer).not.toContain("No row has a value");
+    expect(answer).not.toContain("counted as (empty)");
+    expect(dataRows(answer)).toEqual(["| Alpha | 2 |", "| (empty) | 1 |"]);
   });
 });
 
